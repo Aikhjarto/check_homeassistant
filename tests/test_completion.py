@@ -39,7 +39,7 @@ def help_words(*args):
         match = re.match(r"  (-\S.*?)(?:\s{2,}|$)", line)
         if match:
             words.update(re.findall(r"(?:^|, )(-{1,2}[^\s,=\[]+)", match.group(1)))
-        match = re.match(r"\s{4}([a-z]+)\s", line)
+        match = re.match(r"\s{4}([a-z]+)(?:\s|$)", line)
         if match:
             words.add(match.group(1))
     return words
