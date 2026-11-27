@@ -73,7 +73,7 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(complete("entity", "--token-file", "=", "ha.", cwd=directory), ["ha.token"])
 
     def test_no_candidates_for_values(self):
-        for option in ("-w", "--critical", "-x", "--port", "--timeout", "-e", "--expect"):
+        for option in ("-w", "--critical", "-x", "--port", "--timeout", "-e", "--expect", "--not-expect"):
             self.assertEqual(complete("entity", option, ""), [], option)
             self.assertEqual(complete("entity", option, "=", ""), [], option)
 

@@ -15,6 +15,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 OK = 0
 WARNING = 1
@@ -23,7 +24,7 @@ UNKNOWN = 3
 
 STATE_TEXT = {OK: "OK", WARNING: "WARNING", CRITICAL: "CRITICAL", UNKNOWN: "UNKNOWN"}
 
-VERSION = "0.1"
+VERSION = "0.2.0"
 DEFAULT_PORT = 8123
 DEFAULT_TIMEOUT = 10
 MAX_LISTED = 5          # entities named in the output line
@@ -356,6 +357,29 @@ def check_integrations(args):
     return state, message, perf
 
 
+def state_matches(patterns, text, use_regex):
+    if not use_regex:
+        return text in patterns
+    try:
+        return any(re.fullmatch(pattern, text) for pattern in patterns)
+    except re.error as err:
+        raise PluginError(UNKNOWN, "invalid regular expression: %s" % err)
+
+
+def timestamp_age(text):
+    """Seconds since a timestamp state: epoch seconds, or an ISO 8601 date and time."""
+    value = number(text)
+    if value is not None:
+        return time.time() - value
+    try:
+        moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.astimezone()  # no zone given: local time, as Home Assistant shows it
+    return (datetime.now(timezone.utc) - moment).total_seconds()
+
+
 def check_entity(args):
     if not args.entity:
         raise PluginError(UNKNOWN, "entity needs -e ENTITY_ID")
@@ -370,21 +394,36 @@ def check_entity(args):
     value_text = str(item.get("state"))
     attrs = item.get("attributes", {})
     unit = attrs.get("unit_of_measurement") or ""
+    perf_unit = unit if unit in ("%", "s", "B") else ""
     name = name_of(item)
+    label = label_of(args.entity)
 
     if value_text in ("unavailable", "unknown"):
         return CRITICAL if args.unavailable_critical else WARNING, "%s is %s" % (name, value_text), []
 
-    value = number(value_text)
-    if args.expect:
-        state = OK if value_text in args.expect else CRITICAL
+    if args.timestamp:
+        age = timestamp_age(value_text)
+        if age is None:
+            raise PluginError(UNKNOWN, "%s is %r, not a timestamp" % (name, value_text))
+        state = threshold_state(args, age)
+        message = "%s was last set %d s ago" % (name, round(age))
+        return state, message, [perfdata(label + "_age", round(age, 1), "s", args.warning, args.critical, 0)]
+
+    if args.expect or args.not_expect:
+        state, notes = OK, []
+        if args.expect and not state_matches(args.expect, value_text, args.regex):
+            state = CRITICAL
+            notes.append("expected %s" % " or ".join(args.expect))
+        if args.not_expect and state_matches(args.not_expect, value_text, args.regex):
+            state = CRITICAL
+            notes.append("not expected %s" % " or ".join(args.not_expect))
         message = "%s is %s" % (name, value_text)
-        if state != OK:
-            message += ", expected %s" % " or ".join(args.expect)
-        perf = []
-        if value is not None:
-            perf = [perfdata(label_of(args.entity), value, unit if unit in ("%", "s", "B") else "")]
-        return state, message, perf
+        if notes:
+            message += ", " + ", ".join(notes)
+        value = number(value_text)
+        return state, message, [] if value is None else [perfdata(label, value, perf_unit)]
+
+    value = number(value_text)
     if value is None:
         if args.warning or args.critical:
             raise PluginError(UNKNOWN, "%s is %r, not a number, thresholds do not apply" % (name, value_text))
@@ -392,9 +431,7 @@ def check_entity(args):
 
     state = threshold_state(args, value)
     message = "%s is %s%s" % (name, format_number(value), (" " + unit) if unit else "")
-    perf = [perfdata(label_of(args.entity), value, unit if unit in ("%", "s", "B") else "",
-                     args.warning, args.critical)]
-    return state, message, perf
+    return state, message, [perfdata(label, value, perf_unit, args.warning, args.critical)]
 
 
 MODES = {
@@ -403,7 +440,7 @@ MODES = {
     "unavailable": (check_unavailable, "count entities that are unavailable", float),
     "battery": (check_battery, "check the levels of all battery entities", float),
     "integrations": (check_integrations, "check that every integration is loaded", float),
-    "entity": (check_entity, "check the state of one entity", float),
+    "entity": (check_entity, "check the value, state or age of one entity", float),
 }
 
 
@@ -451,6 +488,14 @@ def build_parser():
             sub.add_argument("-e", "--entity", help="entity id, e.g. sensor.system_monitor_disk_free")
             sub.add_argument("--expect", action="append", default=[], metavar="STATE",
                              help="CRITICAL unless the state is this text; can be repeated")
+            sub.add_argument("--not-expect", action="append", default=[], metavar="STATE",
+                             help="CRITICAL if the state is this text; can be repeated")
+            sub.add_argument("-R", "--regex", action="store_true",
+                             help="--expect and --not-expect are regular expressions that must match the "
+                                  "whole state")
+            sub.add_argument("--timestamp", action="store_true",
+                             help="the state is a timestamp (epoch seconds or ISO 8601); -w and -c are "
+                                  "ranges of its age in seconds")
             sub.add_argument("--unavailable-critical", action="store_true",
                              help="CRITICAL instead of WARNING if the entity is unavailable or unknown")
     return parser

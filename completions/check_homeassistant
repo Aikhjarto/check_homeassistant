@@ -21,7 +21,7 @@ _check_homeassistant()
             mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             return
             ;;
-        -p | --port | -t | --timeout | -w | --warning | -c | --critical | -x | --exclude | -e | --entity | --expect)
+        -p | --port | -t | --timeout | -w | --warning | -c | --critical | -x | --exclude | -e | --entity | --expect | --not-expect)
             return
             ;;
     esac
@@ -50,7 +50,7 @@ _check_homeassistant()
             options="$common --unknown"
             ;;
         entity)
-            options="$common -e --entity --expect --unavailable-critical"
+            options="$common -e --entity --expect --not-expect -R --regex --timestamp --unavailable-critical"
             ;;
         *)
             return

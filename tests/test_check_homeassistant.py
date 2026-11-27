@@ -352,6 +352,60 @@ class EntityTests(Base):
     def test_text_without_thresholds_is_ok(self):
         self.assertEqual(self.run_check("entity", "-e", "sensor.text")[0], OK)
 
+    def test_regex_expect_must_match_the_whole_state(self):
+        self.assertEqual(self.run_check("entity", "-e", "sensor.text", "-R", "--expect", "hel+o")[0], OK)
+        code, out = self.run_check("entity", "-e", "sensor.text", "-R", "--expect", "hel")
+        self.assertEqual(code, CRITICAL, out)
+        self.assertEqual(self.run_check("entity", "-e", "sensor.text", "-R", "--expect", "x|hello")[0], OK)
+
+    def test_not_expect(self):
+        self.assertEqual(self.run_check("entity", "-e", "switch.pump", "--not-expect", "off")[0], OK)
+        code, out = self.run_check("entity", "-e", "switch.pump", "--not-expect", "on")
+        self.assertEqual(code, CRITICAL, out)
+        self.assertIn("not expected on", out)
+        self.assertEqual(self.run_check("entity", "-e", "switch.pump", "-R", "--not-expect", "o.*")[0], CRITICAL)
+
+    def test_expect_and_not_expect_together(self):
+        self.assertEqual(self.run_check("entity", "-e", "sensor.text", "-R", "--expect", "h.*",
+                                        "--not-expect", "hell.*")[0], CRITICAL)
+
+    def test_invalid_regex_is_unknown(self):
+        self.assertEqual(self.run_check("entity", "-e", "sensor.text", "-R", "--expect", "(")[0], UNKNOWN)
+
+    def test_timestamp_epoch_and_iso(self):
+        import time as clock
+        from datetime import datetime, timedelta, timezone
+        now = clock.time()
+        self.mock.states += [
+            state("sensor.fresh", str(int(now - 5)), friendly_name="Fresh"),
+            state("sensor.stale", str(int(now - 500)), friendly_name="Stale"),
+            state("sensor.iso", (datetime.now(timezone.utc) - timedelta(seconds=120)).isoformat(),
+                  friendly_name="Iso"),
+            state("sensor.iso_z", (datetime.now(timezone.utc) - timedelta(seconds=120)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  friendly_name="IsoZ"),
+            state("sensor.iso_local", datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), friendly_name="IsoLocal"),
+        ]
+        code, out = self.run_check("entity", "-e", "sensor.fresh", "--timestamp", "-w", "20", "-c", "60")
+        self.assertEqual(code, OK, out)
+        self.assertIn("sensor.fresh_age=", out)
+        code, out = self.run_check("entity", "-e", "sensor.stale", "--timestamp", "-w", "20", "-c", "60")
+        self.assertEqual(code, CRITICAL, out)
+        self.assertEqual(self.run_check("entity", "-e", "sensor.stale", "--timestamp", "-w", "20", "-c", "900")[0],
+                         WARNING)
+        for name in ("sensor.iso", "sensor.iso_z"):
+            code, out = self.run_check("entity", "-e", name, "--timestamp", "-w", "300")
+            self.assertEqual(code, OK, out)
+            self.assertEqual(self.run_check("entity", "-e", name, "--timestamp", "-c", "60")[0], CRITICAL)
+        code, out = self.run_check("entity", "-e", "sensor.iso_local", "--timestamp", "-c", "60")
+        self.assertEqual(code, OK, out)
+
+    def test_timestamp_that_is_not_one_is_unknown(self):
+        self.assertEqual(self.run_check("entity", "-e", "sensor.text", "--timestamp", "-c", "5")[0], UNKNOWN)
+
+    def test_range_like_check_hassio(self):
+        self.assertEqual(self.run_check("entity", "-e", "sensor.load", "-c", "3:4")[0], OK)
+        self.assertEqual(self.run_check("entity", "-e", "sensor.load", "-c", "4:5")[0], CRITICAL)
+
     def test_entity_option_is_required(self):
         self.assertEqual(self.run_check("entity")[0], UNKNOWN)
 

@@ -17,7 +17,7 @@ empty batteries.
 | `unavailable` | How many entities are unavailable? |
 | `battery` | Which batteries are low? |
 | `integrations` | Is every integration (config entry) loaded? |
-| `entity` | What is the state or value of one entity? Thresholds and expected states. |
+| `entity` | What is the value, state or age of one entity? Thresholds, expected states, regular expressions. |
 
 ## Usage
 
@@ -104,12 +104,45 @@ ignored. `-x` matches the domain or the title of the entry.
 
 ### entity
 
-Checks one entity (`-e sensor.system_monitor_disk_free`). A number is compared
-with `-w` and `-c`, and goes into the performance data with its unit if that
-is `%`, `s` or `B`. A text state is compared with `--expect`, which can be given
-several times; any other state is CRITICAL. An unavailable entity is a
-WARNING, or CRITICAL with `--unavailable-critical`. An entity that does not
-exist is UNKNOWN.
+Checks one entity (`-e sensor.system_monitor_disk_free`).
+
+- A **number** is compared with `-w` and `-c`, and goes into the performance
+  data with its unit if that is `%`, `s` or `B`.
+- A **text state** is compared with `--expect` (CRITICAL unless the state is
+  one of the given texts) and `--not-expect` (CRITICAL if it is). Both can be
+  given several times. With `-R` they are regular expressions that must match
+  the whole state: `-R --expect 'on|idle'`.
+- A **timestamp** (`--timestamp`) is an entity whose state is a date and time,
+  as epoch seconds or ISO 8601, for example a "last seen" sensor. `-w` and `-c`
+  are ranges of its age in seconds, so `--timestamp -w 60 -c 300` alerts when
+  the entity was set more than a minute or five minutes ago. A time without
+  a zone is read as local time. The age is in the performance data.
+
+An unavailable or unknown entity is a WARNING, or CRITICAL with
+`--unavailable-critical`. An entity that does not exist is UNKNOWN.
+
+#### Moving from check_hassio
+
+`entity` does what the `check_hassio` plugin of the same job does. The options
+map like this:
+
+| check_hassio | check_homeassistant entity |
+|---|---|
+| `-s sensor.x` | `-e sensor.x` |
+| `-t TOKEN` | `-f TOKENFILE` (the token never goes on the command line) |
+| `-P 8123` | `-p 8123` |
+| `-I`, `-F` | nothing, numbers are recognised |
+| `-w W -c C` (above) | `-w W -c C` |
+| `-W W -C C` (below) | `-w W: -c C:` |
+| `-r A:B` | `-c A:B` (CRITICAL outside the range) |
+| `-e TEXT` | `--expect TEXT` |
+| `-n TEXT` | `--not-expect TEXT` |
+| `-R` | `-R` (matches the whole state, not only the beginning) |
+| `-T -e SECONDS` | `--timestamp -c SECONDS` |
+
+Differences: thresholds are ranges, so `-w` and `-c` may be given alone; the
+numbers go into the performance data; and unavailable entities are reported as
+such instead of failing.
 
 ## Thresholds
 
