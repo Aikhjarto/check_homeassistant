@@ -410,6 +410,55 @@ class EntityTests(Base):
         self.assertEqual(self.run_check("entity")[0], UNKNOWN)
 
 
+class PsiTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.set_pressure()
+
+    def set_pressure(self, **override):
+        self.mock.states = []
+        for resource, kinds in (("cpu", ("some",)), ("io", ("some", "full")), ("memory", ("some", "full"))):
+            for kind in kinds:
+                for seconds in ("10s", "60s", "300s"):
+                    key = "%s_%s_%s" % (resource, kind, seconds)
+                    self.mock.states.append(state("sensor.system_monitor_%s_pressure_%s_%s_average" % (resource, kind, seconds),
+                                                  str(override.get(key, 0.5)), unit_of_measurement="%"))
+                self.mock.states.append(state("sensor.system_monitor_%s_pressure_%s_total" % (resource, kind), "123456",
+                                              unit_of_measurement="\u03bcs"))
+
+    def test_ok_with_perfdata_like_the_netways_check(self):
+        code, out = self.run_check("psi")
+        self.assertEqual(code, OK, out)
+        self.assertIn("states: ok=5", out)
+        perf = out.split(" | ")[1]
+        self.assertIn("cpu-some-avg10=0.5%;@30:100;@95:100;0;100", perf)
+        self.assertIn("cpu-some-total=123456c;;;0", perf)
+        self.assertIn("memory-some-avg300=0.5%;@10:100;@25:100;0;100", perf)
+        self.assertIn("memory-full-avg60=0.5%;@5:100;@10:100;0;100", perf)
+        self.assertIn("memory-full-avg10=0.5%;@10:100;@25:100;0;100", perf)
+        self.assertNotIn("cpu-full", perf)  # the kernel has no full pressure for the CPU
+        self.assertEqual(len(perf.split()), 4 + 8 + 8, perf)  # cpu some, io some+full, memory some+full: 3 averages + total each
+
+    def test_thresholds(self):
+        self.set_pressure(memory_some_10s=12)
+        self.assertEqual(self.run_check("psi")[0], WARNING)
+        self.set_pressure(memory_some_10s=30)
+        self.assertEqual(self.run_check("psi")[0], CRITICAL)
+        self.set_pressure(memory_full_60s=6)  # only the 60s value has the lower limits
+        self.assertEqual(self.run_check("psi")[0], WARNING)
+        self.set_pressure(memory_full_300s=6)
+        self.assertEqual(self.run_check("psi")[0], OK)
+        self.set_pressure(io_some_60s=40)
+        self.assertEqual(self.run_check("psi")[0], WARNING)
+        self.assertEqual(self.run_check("psi", "--warning-io-avg", "@50:100")[0], OK)
+
+    def test_missing_entity_is_unknown(self):
+        self.mock.states = self.mock.states[:-1]
+        code, out = self.run_check("psi")
+        self.assertEqual(code, UNKNOWN, out)
+        self.assertIn("enable it", out)
+
+
 class CommandLineTests(unittest.TestCase):
     def test_usage_error_is_unknown(self):
         result = subprocess.run([sys.executable, "-B", PLUGIN, "health"], capture_output=True, text=True)

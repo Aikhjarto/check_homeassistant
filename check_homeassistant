@@ -24,7 +24,7 @@ UNKNOWN = 3
 
 STATE_TEXT = {OK: "OK", WARNING: "WARNING", CRITICAL: "CRITICAL", UNKNOWN: "UNKNOWN"}
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 DEFAULT_PORT = 8123
 DEFAULT_TIMEOUT = 10
 MAX_LISTED = 5          # entities named in the output line
@@ -434,6 +434,77 @@ def check_entity(args):
     return state, message, [perfdata(label, value, perf_unit, args.warning, args.critical)]
 
 
+# Pressure stall information (PSI) of the Home Assistant host, as the System Monitor integration provides it
+# (sensor.system_monitor_<resource>_pressure_<some|full>_<10s|60s|300s>_average and ..._total). The perfdata
+# labels and thresholds are those of the PSI check of the NETWAYS plugins (check_system_basics psi), so the
+# graphs of this host look like the graphs of every other host.
+PSI_RESOURCES = (("cpu", ("some",)), ("io", ("some", "full")), ("memory", ("some", "full")))
+PSI_WINDOWS = (("avg10", "10s"), ("avg60", "60s"), ("avg300", "300s"))
+PSI_DEFAULT_AVG = {"cpu": ("@30:100", "@95:100"), "io": ("@30:100", "@95:100"), "memory": ("@10:100", "@25:100")}
+PSI_DEFAULT_FULL_AVG60 = {"memory": ("@5:100", "@10:100")}
+
+
+def psi_threshold(args, resource, kind, window):
+    """(warning, critical) Range of one average: --warning-<resource>-full-avg60 wins over --warning-<resource>-avg."""
+    option = {}
+    for level in ("warning", "critical"):
+        names = ["%s_%s_avg" % (level, resource)]
+        if kind == "full" and window == "avg60":
+            names.insert(0, "%s_%s_full_avg60" % (level, resource))
+        option[level] = next((getattr(args, name) for name in names if getattr(args, name, None)), None)
+    default = PSI_DEFAULT_AVG[resource]
+    if kind == "full" and window == "avg60" and resource in PSI_DEFAULT_FULL_AVG60:
+        default = PSI_DEFAULT_FULL_AVG60[resource]
+    return (Range.parse(option["warning"] or default[0]), Range.parse(option["critical"] or default[1]))
+
+
+def check_psi(args):
+    token = read_token(args)
+    cache, perf, lines, counts = {}, [], [], {OK: 0, WARNING: 0, CRITICAL: 0}
+    worst_unavailable = []
+
+    def read(entity_id):
+        try:
+            item, _ = api_get(args, "/states/" + urllib.request.quote(entity_id, safe="._"), token)
+        except PluginError as err:
+            if "HTTP 404" in err.message:
+                raise PluginError(UNKNOWN, "entity %s does not exist, enable it in the System Monitor integration"
+                                  % entity_id)
+            raise
+        return number(item.get("state")), str(item.get("state"))
+
+    for resource, kinds in PSI_RESOURCES:
+        for kind in kinds:
+            values, state = [], OK
+            for window, seconds in PSI_WINDOWS:
+                entity_id = "sensor.system_monitor_%s_pressure_%s_%s_average" % (resource, kind, seconds)
+                value, text = read(entity_id)
+                warn, crit = psi_threshold(args, resource, kind, window)
+                if value is None:
+                    worst_unavailable.append("%s %s %s is %s" % (resource, kind, window, text))
+                    continue
+                values.append(format_number(value))
+                if crit.breached(value):
+                    state = max(state, CRITICAL)
+                elif warn.breached(value):
+                    state = max(state, WARNING)
+                perf.append(perfdata("%s-%s-%s" % (resource, kind, window), value, "%", warn, crit, 0, 100))
+            total, _ = read("sensor.system_monitor_%s_pressure_%s_total" % (resource, kind))
+            if total is not None:
+                perf.append(perfdata("%s-%s-total" % (resource, kind), total, "c", None, None, 0))
+            counts[state] += 1
+            lines.append("%s %s %s%s" % (resource, kind, "/".join(values), "" if state == OK else " " + STATE_TEXT[state]))
+
+    state = CRITICAL if counts[CRITICAL] else WARNING if counts[WARNING] else OK
+    if worst_unavailable and state == OK:
+        state = WARNING
+    summary = "states: " + ", ".join("%s=%d" % (STATE_TEXT[k].lower(), v) for k, v in counts.items() if v)
+    message = "%s (%s, avg10/60/300 in %%)" % (summary, "; ".join(lines))
+    if worst_unavailable:
+        message += ", " + ", ".join(worst_unavailable)
+    return state, message, perf
+
+
 MODES = {
     "health": (check_health, "check that Home Assistant answers and is running", float),
     "updates": (check_updates, "report pending updates of Home Assistant, add-ons and devices", float),
@@ -441,6 +512,7 @@ MODES = {
     "battery": (check_battery, "check the levels of all battery entities", float),
     "integrations": (check_integrations, "check that every integration is loaded", float),
     "entity": (check_entity, "check the value, state or age of one entity", float),
+    "psi": (check_psi, "pressure stall information (CPU, I/O, memory) of the Home Assistant host", float),
 }
 
 
@@ -484,6 +556,17 @@ def build_parser():
                                     description=description)
         if name == "unavailable":
             sub.add_argument("--unknown", action="store_true", help="count entities in state unknown too")
+        if name == "psi":
+            for resource, _ in PSI_RESOURCES:
+                for level in ("warning", "critical"):
+                    sub.add_argument("--%s-%s-avg" % (level, resource), metavar="RANGE",
+                                     help="%s range of the %s pressure averages (default: %s)"
+                                     % (level, resource, PSI_DEFAULT_AVG[resource][level == "critical"]))
+                    if resource in ("io", "memory"):
+                        sub.add_argument("--%s-%s-full-avg60" % (level, resource), metavar="RANGE",
+                                         help="%s range of the %s full 60s average (default: the -avg range%s)"
+                                         % (level, resource, "" if resource not in PSI_DEFAULT_FULL_AVG60 else
+                                            ", memory: " + PSI_DEFAULT_FULL_AVG60[resource][level == "critical"]))
         if name == "entity":
             sub.add_argument("-e", "--entity", help="entity id, e.g. sensor.system_monitor_disk_free")
             sub.add_argument("--expect", action="append", default=[], metavar="STATE",

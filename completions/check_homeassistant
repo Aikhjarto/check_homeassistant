@@ -21,7 +21,7 @@ _check_homeassistant()
             mapfile -t COMPREPLY < <(compgen -f -- "$cur")
             return
             ;;
-        -p | --port | -t | --timeout | -w | --warning | -c | --critical | -x | --exclude | -e | --entity | --expect | --not-expect)
+        -p | --port | -t | --timeout | -w | --warning | -c | --critical | -x | --exclude | -e | --entity | --expect | --not-expect | --warning-*-avg | --critical-*-avg | --warning-*-full-avg60 | --critical-*-full-avg60)
             return
             ;;
     esac
@@ -41,13 +41,23 @@ _check_homeassistant()
     local options
     case $mode in
         '')
-            options='-h --help -V --version health updates unavailable battery integrations entity'
+            options='-h --help -V --version health updates unavailable battery integrations entity psi'
             ;;
         health | updates | battery | integrations)
             options=$common
             ;;
         unavailable)
             options="$common --unknown"
+            ;;
+        psi)
+            options="$common"
+            local r l
+            for r in cpu io memory; do
+                for l in warning critical; do
+                    options+=" --$l-$r-avg"
+                    [[ $r != cpu ]] && options+=" --$l-$r-full-avg60"
+                done
+            done
             ;;
         entity)
             options="$common -e --entity --expect --not-expect -R --regex --timestamp --unavailable-critical"

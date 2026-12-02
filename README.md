@@ -18,6 +18,7 @@ empty batteries.
 | `battery` | Which batteries are low? |
 | `integrations` | Is every integration (config entry) loaded? |
 | `entity` | What is the value, state or age of one entity? Thresholds, expected states, regular expressions. |
+| `psi` | How much does the Home Assistant host wait for CPU, I/O and memory (pressure stall information)? |
 
 ## Usage
 
@@ -28,6 +29,7 @@ check_homeassistant unavailable  -H ha.example.com -f /etc/icinga2/ha.token -w 2
 check_homeassistant battery      -H ha.example.com -f /etc/icinga2/ha.token
 check_homeassistant integrations -H ha.example.com -f /etc/icinga2/ha.token
 check_homeassistant entity       -H ha.example.com -f /etc/icinga2/ha.token -e sensor.system_monitor_disk_free -w 5: -c 2:
+check_homeassistant psi          -H ha.example.com -f /etc/icinga2/ha.token
 ```
 
 ```
@@ -101,6 +103,30 @@ Lists the config entries that are not `loaded`. `setup_error`, `migration_error`
 and `failed_unload` are CRITICAL; `setup_retry`, `not_loaded` and
 `setup_in_progress` are WARNING. Entries you have disabled in Home Assistant are
 ignored. `-x` matches the domain or the title of the entry.
+
+### psi
+
+Reads the pressure stall information that the System Monitor integration
+provides (the share of time tasks wait for CPU, I/O or memory) and reports it
+like the PSI check of the [NETWAYS plugins](https://github.com/NETWAYS/check_system_basics)
+does on other hosts: the same performance data labels
+(`memory-some-avg10`, `memory-full-total`, ...) and the same thresholds, so the
+graphs of a Home Assistant host look like those of every other host.
+
+Enable the entities first (Settings > Devices & services > System Monitor:
+the *CPU/IO/Memory pressure ... average* and *... total* sensors are disabled by
+default). The CPU has no "full" pressure.
+
+Defaults (ranges as in the plugin guidelines, `@a:b` means "warn inside"):
+CPU and I/O warn at `@30:100`, critical at `@95:100`; memory warn at `@10:100`,
+critical at `@25:100`; the memory "full" 60 s average warns at `@5:100`,
+critical at `@10:100`. Override them with `--warning-<cpu|io|memory>-avg`,
+`--critical-<cpu|io|memory>-avg` and `--warning-<io|memory>-full-avg60`,
+`--critical-<io|memory>-full-avg60`.
+
+```
+HOMEASSISTANT PSI OK - states: ok=5 (cpu some 0/0/0; io some 0/0/0.01; io full 0/0/0; memory some 0/0/0; memory full 0/0/0, avg10/60/300 in %) | cpu-some-avg10=0%;@30:100;@95:100;0;100 ... memory-full-total=131953417c;;;0
+```
 
 ### entity
 
