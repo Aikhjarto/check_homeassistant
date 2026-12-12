@@ -60,7 +60,7 @@ _check_homeassistant()
             done
             ;;
         entity)
-            options="$common -e --entity --expect --not-expect -R --regex --timestamp --unavailable-critical"
+            options="$common -e --entity --expect --not-expect -R --regex --timestamp --clock --unavailable-critical"
             ;;
         *)
             return

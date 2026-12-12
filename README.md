@@ -143,6 +143,17 @@ Checks one entity (`-e sensor.system_monitor_disk_free`).
   are ranges of its age in seconds, so `--timestamp -w 60 -c 300` alerts when
   the entity was set more than a minute or five minutes ago. A time without
   a zone is read as local time. The age is in the performance data.
+- A **clock** (`--clock`) is an entity whose state is the clock of a device,
+  for example the real-time clock of an inverter. The plugin compares it with
+  the time Home Assistant stored the reading (`last_reported`, or
+  `last_updated`), so the polling interval does not count. `-w` and `-c` are
+  ranges of the size of the offset in seconds, in either direction:
+  `--clock -w 60 -c 300` alerts when the clock is more than a minute or five
+  minutes fast or slow. The performance data holds the signed offset,
+  positive when the device clock is fast. A
+  time without a zone is read as local time of the monitoring host. The
+  reading's age is shown in the output; if the device stops reporting, its
+  entity usually turns unavailable.
 
 An unavailable or unknown entity is a WARNING, or CRITICAL with
 `--unavailable-critical`. An entity that does not exist is UNKNOWN.

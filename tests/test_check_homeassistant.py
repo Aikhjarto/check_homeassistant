@@ -402,6 +402,39 @@ class EntityTests(Base):
     def test_timestamp_that_is_not_one_is_unknown(self):
         self.assertEqual(self.run_check("entity", "-e", "sensor.text", "--timestamp", "-c", "5")[0], UNKNOWN)
 
+    def test_clock_offset(self):
+        from datetime import datetime, timedelta, timezone
+        read = datetime.now(timezone.utc) - timedelta(seconds=10)
+
+        def clock(entity_id, offset, local=False, **times):
+            moment = read + timedelta(seconds=offset)
+            text = moment.astimezone().strftime("%Y-%m-%d %H:%M:%S") if local else moment.isoformat()
+            item = state(entity_id, text, friendly_name=entity_id)
+            item.update(times or {"last_updated": read.isoformat()})
+            return item
+
+        self.mock.states += [
+            clock("sensor.rtc_sync", 0.4, local=True),
+            clock("sensor.rtc_fast", 90),
+            clock("sensor.rtc_slow", -400, local=True),
+            # last_reported wins over last_updated
+            clock("sensor.rtc_reported", 0, last_updated=(read - timedelta(seconds=3600)).isoformat(),
+                  last_reported=read.isoformat()),
+            state("sensor.rtc_text", "noon", friendly_name="Text clock", last_updated=read.isoformat()),
+        ]
+        code, out = self.run_check("entity", "-e", "sensor.rtc_sync", "--clock", "-w", "60", "-c", "300")
+        self.assertEqual(code, OK, out)
+        self.assertIn("in sync (read 10 s ago)", out)
+        self.assertIn("sensor.rtc_sync_offset=", out)
+        code, out = self.run_check("entity", "-e", "sensor.rtc_fast", "--clock", "-w", "60", "-c", "300")
+        self.assertEqual(code, WARNING, out)
+        self.assertIn("90 s fast", out)
+        code, out = self.run_check("entity", "-e", "sensor.rtc_slow", "--clock", "-w", "60", "-c", "300")
+        self.assertEqual(code, CRITICAL, out)
+        self.assertIn("400 s slow", out)
+        self.assertEqual(self.run_check("entity", "-e", "sensor.rtc_reported", "--clock", "-c", "5")[0], OK)
+        self.assertEqual(self.run_check("entity", "-e", "sensor.rtc_text", "--clock", "-c", "5")[0], UNKNOWN)
+
     def test_range_like_check_hassio(self):
         self.assertEqual(self.run_check("entity", "-e", "sensor.load", "-c", "3:4")[0], OK)
         self.assertEqual(self.run_check("entity", "-e", "sensor.load", "-c", "4:5")[0], CRITICAL)

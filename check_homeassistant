@@ -24,7 +24,7 @@ UNKNOWN = 3
 
 STATE_TEXT = {OK: "OK", WARNING: "WARNING", CRITICAL: "CRITICAL", UNKNOWN: "UNKNOWN"}
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 DEFAULT_PORT = 8123
 DEFAULT_TIMEOUT = 10
 MAX_LISTED = 5          # entities named in the output line
@@ -366,18 +366,37 @@ def state_matches(patterns, text, use_regex):
         raise PluginError(UNKNOWN, "invalid regular expression: %s" % err)
 
 
-def timestamp_age(text):
-    """Seconds since a timestamp state: epoch seconds, or an ISO 8601 date and time."""
+def epoch_of(text):
+    """Epoch seconds of a timestamp: epoch seconds, or an ISO 8601 date and time; None if it is neither."""
     value = number(text)
     if value is not None:
-        return time.time() - value
+        return value
     try:
         moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
     except ValueError:
         return None
     if moment.tzinfo is None:
         moment = moment.astimezone()  # no zone given: local time, as Home Assistant shows it
-    return (datetime.now(timezone.utc) - moment).total_seconds()
+    return moment.timestamp()
+
+
+def timestamp_age(text):
+    """Seconds since a timestamp state: epoch seconds, or an ISO 8601 date and time."""
+    value = epoch_of(text)
+    return None if value is None else time.time() - value
+
+
+def clock_offset(item):
+    """(offset, reading age) of a device clock entity, in seconds.
+
+    The state is the device's clock as read at the entity's last update, so the offset is that reading
+    minus the update time. Positive: the device clock is fast. The reading age tells how old that is.
+    """
+    clock = epoch_of(item.get("state"))
+    read = epoch_of(item.get("last_reported") or item.get("last_updated") or "")
+    if clock is None or read is None:
+        return None, None
+    return clock - read, time.time() - read
 
 
 def check_entity(args):
@@ -408,6 +427,16 @@ def check_entity(args):
         state = threshold_state(args, age)
         message = "%s was last set %d s ago" % (name, round(age))
         return state, message, [perfdata(label + "_age", round(age, 1), "s", args.warning, args.critical, 0)]
+
+    if args.clock:
+        offset, age = clock_offset(item)
+        if offset is None:
+            raise PluginError(UNKNOWN, "%s is %r, not a clock reading with an update time" % (name, value_text))
+        size = abs(offset)
+        state = threshold_state(args, size)
+        text = "in sync" if size < 1 else "%s s %s" % (format_number(round(size, 1)), "fast" if offset > 0 else "slow")
+        message = "%s %s (read %d s ago)" % (name, text, round(age))
+        return state, message, [perfdata(label + "_offset", round(offset, 1), "s", args.warning, args.critical)]
 
     if args.expect or args.not_expect:
         state, notes = OK, []
@@ -579,6 +608,10 @@ def build_parser():
             sub.add_argument("--timestamp", action="store_true",
                              help="the state is a timestamp (epoch seconds or ISO 8601); -w and -c are "
                                   "ranges of its age in seconds")
+            sub.add_argument("--clock", action="store_true",
+                             help="the state is the clock of a device, read when the entity was last "
+                                  "updated; -w and -c are ranges of the size of its offset in seconds, either "
+                                  "direction (the performance data is signed, positive: fast)")
             sub.add_argument("--unavailable-critical", action="store_true",
                              help="CRITICAL instead of WARNING if the entity is unavailable or unknown")
     return parser
