@@ -404,7 +404,7 @@ class EntityTests(Base):
 
     def test_clock_offset(self):
         from datetime import datetime, timedelta, timezone
-        read = datetime.now(timezone.utc) - timedelta(seconds=10)
+        read = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=10)  # whole seconds, as a local-time clock text has
 
         def clock(entity_id, offset, local=False, **times):
             moment = read + timedelta(seconds=offset)
@@ -424,7 +424,7 @@ class EntityTests(Base):
         ]
         code, out = self.run_check("entity", "-e", "sensor.rtc_sync", "--clock", "-w", "60", "-c", "300")
         self.assertEqual(code, OK, out)
-        self.assertIn("in sync (read 10 s ago)", out)
+        self.assertRegex(out, r"in sync \(read 1[01] s ago\)")  # 10 s plus the run time
         self.assertIn("sensor.rtc_sync_offset=", out)
         code, out = self.run_check("entity", "-e", "sensor.rtc_fast", "--clock", "-w", "60", "-c", "300")
         self.assertEqual(code, WARNING, out)
